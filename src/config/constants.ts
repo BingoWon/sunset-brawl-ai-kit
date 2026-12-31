@@ -2,7 +2,7 @@
 // 1,240m 5-Tribe Archipelago Landmarks · 3D Modular Wardrobe · Emotes · Sky Cannons & Bounce Shrooms
 
 declare const __APP_VERSION__: string | undefined;
-const RESOLVED_APP_VERSION = typeof __APP_VERSION__ === "string" ? __APP_VERSION__ : "3.5.0";
+const RESOLVED_APP_VERSION = typeof __APP_VERSION__ === "string" ? __APP_VERSION__ : "3.6.0";
 
 export const BRAND = {
   zhName: "日落之前：荒岛大乱斗",
