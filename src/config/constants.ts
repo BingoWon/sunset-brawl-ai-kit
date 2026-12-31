@@ -2,7 +2,7 @@
 // 1,240m 5-Tribe Archipelago Landmarks · 3D Modular Wardrobe · Emotes · Sky Cannons & Bounce Shrooms
 
 declare const __APP_VERSION__: string | undefined;
-const RESOLVED_APP_VERSION = typeof __APP_VERSION__ === "string" ? __APP_VERSION__ : "3.3.0";
+const RESOLVED_APP_VERSION = typeof __APP_VERSION__ === "string" ? __APP_VERSION__ : "3.4.0";
 
 export const BRAND = {
   zhName: "日落之前：荒岛大乱斗",
@@ -10,12 +10,14 @@ export const BRAND = {
   version: `v${RESOLVED_APP_VERSION}`,
   semver: RESOLVED_APP_VERSION,
   lobbyRoom: "before-dusk-brawl",
+  rangeRoom: "before-dusk-range",
   privateRoomPrefix: "before-dusk-private",
 } as const;
 
 export const MULTIPLAYER_CONFIG = {
-  maxHumansPerIsland: 5,
-  lockJoinBelowSec: 40,
+  maxHumansPerIsland: 8,
+  autoNextMatchDelaySec: 10,
+  lobbyPresencePollSec: 6,
 } as const;
 
 export const ISLAND_SIZE = 1240;
