@@ -185,9 +185,9 @@ export function getHeight(x: number, z: number): number {
     h = h * (1 - flat) + tw.plateauHeight * flat;
   }
 
-  // Sunset Brawler Floating Stadium Turquoise Bay Lagoon at (0, 325)
+  // Sunset Brawler Floating Stadium Turquoise Bay Lagoon (spacious 96m deck + 62.5m outer pads!)
   const dBrawlBay = Math.hypot(x - BRAWL_ARENA.x, z - BRAWL_ARENA.z);
-  const bayCarve = 1 - smoothstep(46, BRAWL_ARENA.lagoonRadius, dBrawlBay);
+  const bayCarve = 1 - smoothstep(82, BRAWL_ARENA.lagoonRadius, dBrawlBay);
   h = h * (1 - bayCarve) + -6.8 * bayCarve;
 
   return h;

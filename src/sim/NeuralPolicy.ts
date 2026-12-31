@@ -9,9 +9,6 @@ export const OBS_DIM = 64;
 export const HIDDEN_DIM = 52;
 export const ACT_DIM = 15;
 
-// Classic v1 single-hidden-layer parameter count: 52*64 + 52 + 15*52 + 15 = 4,175 params per class
-export const POLICY_PARAM_COUNT = HIDDEN_DIM * OBS_DIM + HIDDEN_DIM + ACT_DIM * HIDDEN_DIM + ACT_DIM;
-
 export const POLICY_V2_FORMAT = "sunset-brawl-mlp-v2" as const;
 export const MAX_HIDDEN_LAYERS = 3;
 export const MIN_HIDDEN_WIDTH = 16;
@@ -38,18 +35,6 @@ export interface PolicyActionOutput {
   grabThrow: boolean;
   pickupLoot: boolean;
   taunt: boolean;
-}
-
-export interface SerializedPolicyBundle {
-  readonly generation: string;
-  readonly version: string;
-  readonly obsDim: number;
-  readonly hiddenDim: number;
-  readonly actDim: number;
-  readonly trainedMatches: number;
-  readonly trainedMaps?: readonly string[];
-  readonly createdAt: string;
-  readonly classes: Record<BrawlerClassId, number[]>;
 }
 
 export interface SerializedPolicyV2 {
@@ -455,11 +440,6 @@ export function createRandomMlpWeights(
     }
   }
   return w;
-}
-
-/** Legacy shorthand for default single-layer 64->52->15 initialization */
-export function createRandomPolicyWeights(seed: number): Float32Array {
-  return createRandomMlpWeights(seed, [HIDDEN_DIM]);
 }
 
 function applyActivation(x: number, kind: PolicyActivation): number {

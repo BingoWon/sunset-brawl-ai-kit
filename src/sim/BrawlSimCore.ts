@@ -1,15 +1,30 @@
-// 1:1 Faithful Pure-TypeScript Headless Deterministic Multi-Map & Open-World Simulation Core (BEFORE DUSK v5.0)
-// Zero Three.js / DOM dependencies -> runs across ALL 7 maps (Ocean Decks + Canyon + Frost + Summit + 1,240m Open World)
-// Directly shares ARENA_MAPS, getHeight, BRAWLER_CLASSES, BRAWL_ARENA & BRAWL_TUNING with the real 3D WebGL game!
+// 1:1 Faithful Pure-TypeScript Headless Deterministic Multi-Map & Open-World Simulation Core
+// Zero Three.js / DOM dependencies -> runs across ALL 7 maps (96m Multi-Tier Ocean Decks + Canyon + Frost + Summit + 1,240m Open World)
+// Directly shares ARENA_MAPS, arenaPhysicsSpec (SSOT), getHeight, BRAWLER_CLASSES, BRAWL_ARENA & BRAWL_TUNING with the real 3D WebGL game!
 
 import {
   ALL_ARENA_MAP_IDS,
   OPEN_WORLD_FINAL_ZONES,
   getArenaMapDef,
-  getMountainWindForce,
   isGeyserErupting,
   type ArenaMapId,
 } from "../config/arenaMaps";
+import {
+  AERIAL_COMBAT_SPEC,
+  OCEAN_AIRDROP_SPEC,
+  OCEAN_DECK_PICKUP_RADIUS,
+  OCEAN_LAUNCH_PAD_BOOST_HORIZ,
+  OCEAN_LAUNCH_PAD_BOOST_Y,
+  OCEAN_SEESAW_SPEC,
+  OCEAN_SKY_PLATFORMS,
+  OCEAN_SPAWN_RADIUS,
+  checkOceanCoverProjectileHit,
+  computeDeckDriftForce,
+  computeOceanDeckFloorY,
+  getMapTntRadius,
+  getMapTrampolineRadius,
+  resolveOceanCoverCollisionXZ,
+} from "../config/arenaPhysicsSpec";
 import {
   BRAWLER_CLASSES,
   BRAWL_ARENA,
@@ -66,6 +81,13 @@ export interface SimFighterState {
   yaw: number;
   grounded: boolean;
   airJumpsLeft: number;
+  coyoteTimer: number;
+  prevJumpPressed: boolean;
+  jetpackFuel: number;
+  jetpackActive: boolean;
+  airSlamming: boolean;
+  airSlamStartY: number;
+  missileCd: number;
   lives: number;
   kb: number;
   kos: number;
@@ -163,6 +185,9 @@ interface SimProjectile {
   pullStrength: number;
   bouncesLeft: number;
   homingTurnRate: number;
+  homingTargetIdx?: number;
+  isHomingMissile?: boolean;
+  popArcTimer?: number;
   life: number;
 }
 
@@ -523,8 +548,9 @@ export function runHeadlessMatch(params: {
       y = getHeight(x, z) + 0.3;
     } else {
       const ang = (idx / 4) * Math.PI * 2 + 0.35;
-      x = mapDef.centerX + Math.cos(ang) * mapDef.spawnRadius;
-      z = mapDef.centerZ + Math.sin(ang) * mapDef.spawnRadius;
+      const spawnR = isOceanDeck ? OCEAN_SPAWN_RADIUS : mapDef.spawnRadius;
+      x = mapDef.centerX + Math.cos(ang) * spawnR;
+      z = mapDef.centerZ + Math.sin(ang) * spawnR;
       y = isOceanDeck ? BRAWL_ARENA.deckY + 0.2 : Math.max(4.0, getHeight(x, z)) + 0.3;
     }
     return {
@@ -540,6 +566,13 @@ export function runHeadlessMatch(params: {
       yaw: Math.atan2(x - liveCenterX, z - liveCenterZ),
       grounded: true,
       airJumpsLeft: T.airJumpsMax,
+      coyoteTimer: 0,
+      prevJumpPressed: false,
+      jetpackFuel: 1.0,
+      jetpackActive: false,
+      airSlamming: false,
+      airSlamStartY: y,
+      missileCd: 8.0 + idx * 2.5,
       lives: BRAWL_STARTING_LIVES,
       kb: 0,
       kos: 0,
@@ -611,15 +644,48 @@ export function runHeadlessMatch(params: {
   // 2. Arena State: 6 outer pads, 4 trampolines, 4 respawning TNT barrels, World Weapon/Shield Pedestals, Crown, Crates, Boss
   const outerPads: SimOuterPad[] = [];
   const worldPickups: SimWorldPickup[] = [];
-  {
-    const pCount = mapDef.kind === "open_world" ? 12 : 6;
-    const pR = mapDef.kind === "ocean_deck" ? 15.0 : mapDef.kind === "open_world" ? 120.0 : Math.min(24, mapDef.startRadius * 0.52);
+  if (isOceanDeck) {
+    // Exact 1:1 mirror of BrawlerArena.ts: 4 High-Tier Pedestals atop the +6.4m Sky Platforms + 4 Deck Pedestals!
+    for (let pi = 0; pi < OCEAN_SKY_PLATFORMS.length; pi++) {
+      const plat = OCEAN_SKY_PLATFORMS[pi];
+      const tier = (pi === 0 || pi === 2 ? 3 : 2) as WeaponTier;
+      worldPickups.push({
+        kind: "weapon",
+        weaponId: pickBiomeWeapon(mapId, rng, tier >= 3).id,
+        weaponTier: tier,
+        x: plat.x,
+        y: plat.topY,
+        z: plat.z,
+        active: true,
+        respawnTimer: 0,
+      });
+    }
+    for (let pi = 0; pi < 4; pi++) {
+      const ang = (pi / 4) * Math.PI * 2 + 0.12;
+      const isShield = pi === 1 || pi === 3;
+      const tier = (pi % 2 === 0 ? 2 : 1) as WeaponTier;
+      worldPickups.push({
+        kind: isShield ? "shield" : "weapon",
+        weaponId: isShield ? undefined : pickBiomeWeapon(mapId, rng, false).id,
+        weaponTier: tier,
+        shieldId: isShield ? pickRandomShield(rng).id : undefined,
+        x: BRAWL_ARENA.x + Math.cos(ang) * OCEAN_DECK_PICKUP_RADIUS,
+        y: BRAWL_ARENA.deckY,
+        z: BRAWL_ARENA.z + Math.sin(ang) * OCEAN_DECK_PICKUP_RADIUS,
+        active: true,
+        respawnTimer: 0,
+      });
+    }
+  } else {
+    const pCount = mapDef.kind === "open_world" ? 12 : 8;
+    const pR = mapDef.kind === "open_world" ? 120.0 : Math.min(24, mapDef.startRadius * 0.52);
     for (let pi = 0; pi < pCount; pi++) {
-      const ang = (pi / pCount) * Math.PI * 2;
-      const px = mapDef.centerX + Math.cos(ang) * pR * (mapDef.kind === "open_world" ? (pi % 2 === 0 ? 0.55 : 1.0) : 1.0);
-      const pz = mapDef.centerZ + Math.sin(ang) * pR * (mapDef.kind === "open_world" ? (pi % 2 === 0 ? 0.55 : 1.0) : 1.0);
-      const py = isOceanDeck ? BRAWL_ARENA.deckY : Math.max(4, getHeight(px, pz));
-      const isShield = pi % 4 === 3;
+      const ang = (pi / pCount) * Math.PI * 2 + 0.2;
+      const scale = mapDef.kind === "open_world" ? (pi % 2 === 0 ? 0.55 : 1.0) : 1.0;
+      const px = mapDef.centerX + Math.cos(ang) * pR * scale;
+      const pz = mapDef.centerZ + Math.sin(ang) * pR * scale;
+      const py = Math.max(4, getHeight(px, pz));
+      const isShield = pi % 4 === 2;
       const tier = (pi % 4 === 0 ? 3 : pi % 2 === 0 ? 2 : 1) as WeaponTier;
       worldPickups.push({
         kind: isShield ? "shield" : "weapon",
@@ -648,8 +714,8 @@ export function runHeadlessMatch(params: {
     });
   }
 
-  const trRadius = isOceanDeck ? 19.2 : mapDef.kind === "open_world" ? 28.0 : Math.min(26, mapDef.startRadius * 0.56);
-  const tntRadius = isOceanDeck ? 12.6 : mapDef.kind === "open_world" ? 18.0 : Math.min(18, mapDef.startRadius * 0.38);
+  const trRadius = getMapTrampolineRadius(mapDef.kind, mapDef.startRadius);
+  const tntRadius = getMapTntRadius(mapDef.kind, mapDef.startRadius);
   const trampolines = Array.from({ length: 4 }, (_, i) => {
     const ang = (i / 4) * Math.PI * 2 + Math.PI / 4;
     const tx = mapDef.centerX + Math.cos(ang) * trRadius;
@@ -658,12 +724,15 @@ export function runHeadlessMatch(params: {
       x: tx,
       y: isOceanDeck ? BRAWL_ARENA.deckY : Math.max(4, getHeight(tx, tz)),
       z: tz,
+      boostVx: -Math.cos(ang) * OCEAN_LAUNCH_PAD_BOOST_HORIZ,
+      boostVz: -Math.sin(ang) * OCEAN_LAUNCH_PAD_BOOST_HORIZ,
+      boostY: OCEAN_LAUNCH_PAD_BOOST_Y,
       cooldown: 0,
     };
   });
 
   const tnts: SimTnt[] = Array.from({ length: 4 }, (_, i) => {
-    const ang = (i / 4) * Math.PI * 2;
+    const ang = (i / 4) * Math.PI * 2 + Math.PI / 8;
     const hx = mapDef.centerX + Math.cos(ang) * tntRadius;
     const hz = mapDef.centerZ + Math.sin(ang) * tntRadius;
     return {
@@ -747,22 +816,8 @@ export function runHeadlessMatch(params: {
   let bossDefeated = false;
   const killPairs: Array<[BrawlerClassId, BrawlerClassId]> = [];
 
-  const getDeckFloorY = (x: number, z: number): number => {
-    const dx = x - BRAWL_ARENA.x;
-    const dz = z - BRAWL_ARENA.z;
-    const dist = Math.hypot(dx, dz);
-    const tiltOff = mapId === "pirate_seesaw" ? dz * Math.sin(tiltX) - dx * Math.sin(tiltZ) : 0;
-    let deckY = -Infinity;
-    if (dist <= BRAWL_ARENA.podiumRadius) deckY = BRAWL_ARENA.podiumY + tiltOff;
-    else if (dist <= BRAWL_ARENA.coreRadius) deckY = BRAWL_ARENA.deckY + tiltOff;
-    else {
-      for (const pad of outerPads) {
-        if (!pad.sunk && Math.hypot(x - pad.x, z - pad.z) <= pad.radius) {
-          deckY = pad.currentY;
-          break;
-        }
-      }
-    }
+  const getDeckFloorY = (x: number, z: number, actorY = Infinity): number => {
+    const deckY = computeOceanDeckFloorY(x, z, actorY, mapId, tiltX, tiltZ, outerPads, true);
     if (isOceanDeck) return deckY;
     return Math.max(deckY, getHeight(x, z));
   };
@@ -778,29 +833,8 @@ export function runHeadlessMatch(params: {
   };
 
   const getDriftForce = (x: number, z: number, grounded: boolean, elapsedSec: number): { ax: number; az: number } => {
-    if (mapId === "summit_lighthouse") {
-      const w = getMountainWindForce(elapsedSec);
-      if (w.active) {
-        const m = grounded ? 0.72 : 1.05;
-        return { ax: w.ax * m, az: w.az * m };
-      }
-      return { ax: 0, az: 0 };
-    }
-    if (!grounded || !isOceanDeck) return { ax: 0, az: 0 };
-    const dx = x - BRAWL_ARENA.x;
-    const dz = z - BRAWL_ARENA.z;
-    const d = Math.hypot(dx, dz);
-    if (d > BRAWL_ARENA.coreRadius) return { ax: 0, az: 0 };
-    if (mapId === "pirate_seesaw") {
-      return { ax: Math.sin(tiltZ) * 44, az: -Math.sin(tiltX) * 44 };
-    }
-    if (mapId === "turbo_conveyor" && d >= 6.0 && d <= 22.5) {
-      const tx = -dz / (d || 1);
-      const tz = dx / (d || 1);
-      const spd = d < 13.5 ? 28 : -32;
-      return { ax: tx * spd, az: tz * spd };
-    }
-    return { ax: 0, az: 0 };
+    if (!isOceanDeck && mapId !== "summit_lighthouse") return { ax: 0, az: 0 };
+    return computeDeckDriftForce(x, z, grounded, elapsedSec, mapId, tiltX, tiltZ);
   };
 
   const resetCrown = (): void => {
@@ -837,7 +871,8 @@ export function runHeadlessMatch(params: {
     tag: string,
     floatSec = 0,
     slowSec = 0,
-    isMeleeHit = false
+    isMeleeHit = false,
+    breakShield = false
   ): boolean => {
     if (victim.droneMode || victim.respawnTimer > 0 || victim.invulnTimer > 0) return false;
     if (victim.shieldTimer > 0) {
@@ -851,10 +886,12 @@ export function runHeadlessMatch(params: {
       return false;
     }
 
-    // Breakable Funny Shield Directional Block (Normal -> Damaged -> Broken!)
+    // Breakable Funny Shield Directional Block (Guard-Break shatters instantly!)
     let shieldMult = 1.0;
     const hSpeed = Math.hypot(vx, vz);
-    if (victim.shieldHp > 0 && hSpeed > 1.0) {
+    if (breakShield && victim.shieldHp > 0) {
+      victim.shieldHp = 0;
+    } else if (victim.shieldHp > 0 && hSpeed > 1.0) {
       const fwdX = -Math.sin(victim.yaw);
       const fwdZ = -Math.cos(victim.yaw);
       const frontDot = -(vx * fwdX + vz * fwdZ) / hSpeed;
@@ -1115,18 +1152,24 @@ export function runHeadlessMatch(params: {
         const rx = f.x - BRAWL_ARENA.x;
         const rz = f.z - BRAWL_ARENA.z;
         if (Math.hypot(rx, rz) <= BRAWL_ARENA.coreRadius) {
-          torqueX += rz / 22;
-          torqueZ -= rx / 22;
+          torqueX += rz / OCEAN_SEESAW_SPEC.torqueRadius;
+          torqueZ -= rx / OCEAN_SEESAW_SPEC.torqueRadius;
         }
       }
       if (boss.active) {
-        torqueX += ((boss.z - BRAWL_ARENA.z) / 22) * 3.0;
-        torqueZ -= ((boss.x - BRAWL_ARENA.x) / 22) * 3.0;
+        torqueX += ((boss.z - BRAWL_ARENA.z) / OCEAN_SEESAW_SPEC.torqueRadius) * 3.0;
+        torqueZ -= ((boss.x - BRAWL_ARENA.x) / OCEAN_SEESAW_SPEC.torqueRadius) * 3.0;
       }
-      const targetTX = Math.max(-0.245, Math.min(0.245, torqueX * 0.14 + Math.sin(elapsedSec * 0.65) * 0.045));
-      const targetTZ = Math.max(-0.245, Math.min(0.245, torqueZ * 0.14 + Math.cos(elapsedSec * 0.55) * 0.045));
-      tiltX += (targetTX - tiltX) * Math.min(1, dt * 2.6);
-      tiltZ += (targetTZ - tiltZ) * Math.min(1, dt * 2.6);
+      const targetTX = Math.max(
+        -OCEAN_SEESAW_SPEC.maxTiltRad,
+        Math.min(OCEAN_SEESAW_SPEC.maxTiltRad, torqueX * OCEAN_SEESAW_SPEC.torqueGain + Math.sin(elapsedSec * 0.65) * OCEAN_SEESAW_SPEC.idleWaveAmp)
+      );
+      const targetTZ = Math.max(
+        -OCEAN_SEESAW_SPEC.maxTiltRad,
+        Math.min(OCEAN_SEESAW_SPEC.maxTiltRad, torqueZ * OCEAN_SEESAW_SPEC.torqueGain + Math.cos(elapsedSec * 0.55) * OCEAN_SEESAW_SPEC.idleWaveAmp)
+      );
+      tiltX += (targetTX - tiltX) * Math.min(1, dt * OCEAN_SEESAW_SPEC.tiltLerpRate);
+      tiltZ += (targetTZ - tiltZ) * Math.min(1, dt * OCEAN_SEESAW_SPEC.tiltLerpRate);
     }
 
     // Mid-Match Chaos Twists (118s & 56s)
@@ -1204,8 +1247,8 @@ export function runHeadlessMatch(params: {
       airdropTimer = T.crateIntervalSec;
       const loot = MYSTERY_LOOTS[Math.floor(rng() * MYSTERY_LOOTS.length)].kind;
       const ang = rng() * Math.PI * 2;
-      const span = isOceanDeck ? 14.5 : Math.min(34, Math.max(8, liveSafeRadius * 0.55));
-      const r = 5 + rng() * span;
+      const span = isOceanDeck ? OCEAN_AIRDROP_SPEC.oceanMaxSpan : Math.min(OCEAN_AIRDROP_SPEC.islandMaxSpan, Math.max(10, liveSafeRadius * 0.58));
+      const r = OCEAN_AIRDROP_SPEC.minRadius + rng() * span;
       const cx = liveCenterX + Math.cos(ang) * r;
       const cz = liveCenterZ + Math.sin(ang) * r;
       const surf = getDeckFloorY(cx, cz);
@@ -1957,27 +2000,83 @@ export function runHeadlessMatch(params: {
 
       if (f.floatTimer > 0) f.floatTimer = Math.max(0, f.floatTimer - dt);
       if (f.slowTimer > 0) f.slowTimer = Math.max(0, f.slowTimer - dt);
+      if (f.missileCd > 0) f.missileCd = Math.max(0, f.missileCd - dt);
+      if (f.grounded) {
+        f.coyoteTimer = AERIAL_COMBAT_SPEC.coyoteTimeSec;
+        f.jetpackFuel = Math.min(1.0, f.jetpackFuel + AERIAL_COMBAT_SPEC.jetpackRegenPerSec * dt);
+        f.jetpackActive = false;
+      } else {
+        f.coyoteTimer = Math.max(0, f.coyoteTimer - dt);
+      }
 
-      if (canAct && actBuf.jump) {
-        if (f.grounded) {
+      // Edge-triggered Double Jump + Coyote Time + Built-In Jetpack Aerial Hover/Recovery!
+      const jumpJustPressed = actBuf.jump && !f.prevJumpPressed;
+      f.prevJumpPressed = actBuf.jump;
+      f.jetpackActive = false;
+      if (canAct && jumpJustPressed) {
+        if (f.grounded || f.coyoteTimer > 0) {
           f.vy = T.jumpVel;
           f.grounded = false;
+          f.coyoteTimer = 0;
           f.jumpUses++;
-        } else if (f.airJumpsLeft > 0 && f.vy < 4.5) {
+        } else if (f.airJumpsLeft > 0) {
           f.airJumpsLeft--;
           f.vy = T.airJumpVel;
-          // Slight recovery steer boost toward movement direction!
           f.vx = f.vx * 0.45 + actBuf.moveX * 14.5;
           f.vz = f.vz * 0.45 + actBuf.moveZ * 14.5;
           f.jumpUses++;
         }
+      } else if (canAct && actBuf.jump && !f.grounded && f.airJumpsLeft <= 0 && f.jetpackFuel > 0.04) {
+        f.jetpackActive = true;
+        f.jetpackFuel = Math.max(0, f.jetpackFuel - AERIAL_COMBAT_SPEC.jetpackDrainPerSec * dt);
+        f.vy = Math.min(AERIAL_COMBAT_SPEC.jetpackMaxAscentVel, f.vy + AERIAL_COMBAT_SPEC.jetpackThrustAccel * dt);
+      }
+
+      // Airborne Slam Dive when airborne above an adjacent rival and executing dodge+primary or high dive!
+      if (!f.grounded && !f.airSlamming && canAct && f.y > liveCenterY + AERIAL_COMBAT_SPEC.airSlamMinHeight && nearRival && nearRivalDist < 9.0 && actBuf.dodge && actBuf.primary) {
+        f.airSlamming = true;
+        f.airSlamStartY = f.y;
+        f.vy = AERIAL_COMBAT_SPEC.airSlamDiveVel;
+      }
+
+      // Tactical Lock-On Homing Missile (recharges every 10.5s, matching v3.0 live combat!)
+      if (canAct && f.missileCd <= 0 && nearRival && nearRivalDist >= 14.0 && nearRivalDist <= 56.0 && actBuf.skillQ) {
+        f.missileCd = AERIAL_COMBAT_SPEC.missileRechargeSec;
+        const dxM = nearRival.x - f.x;
+        const dzM = nearRival.z - f.z;
+        const dlM = Math.hypot(dxM, dzM) || 1;
+        projectiles.push({
+          ownerIdx: f.idx,
+          ownerTag: "homing_missile",
+          x: f.x + (dxM / dlM) * 1.4,
+          y: f.y + 1.9,
+          z: f.z + (dzM / dlM) * 1.4,
+          vx: (dxM / dlM) * AERIAL_COMBAT_SPEC.missileSpeed * 0.65,
+          vy: 15.0,
+          vz: (dzM / dlM) * AERIAL_COMBAT_SPEC.missileSpeed * 0.65,
+          kbAdd: AERIAL_COMBAT_SPEC.missileKbAdd,
+          force: AERIAL_COMBAT_SPEC.missileForce,
+          radius: 1.05,
+          blastRadius: AERIAL_COMBAT_SPEC.missileBlastRadius,
+          statusKind: "none",
+          statusSec: 0,
+          pullStrength: 0,
+          bouncesLeft: 0,
+          homingTurnRate: AERIAL_COMBAT_SPEC.missileTurnRate,
+          homingTargetIdx: nearRival.idx,
+          isHomingMissile: true,
+          popArcTimer: AERIAL_COMBAT_SPEC.missilePopArcSec,
+          life: AERIAL_COMBAT_SPEC.missileLifeSec,
+        });
       }
 
       // Gravity (scaled by Float debuff!), Umbrella Shield Glide, Drift Forces & Velocity Integration
       f.vx += driftNow.ax * dt;
       f.vz += driftNow.az * dt;
       const floatMult = f.floatTimer > 0 ? 0.36 : 1.0;
-      f.vy -= T.gravity * gravityMult * floatMult * dt;
+      if (!f.jetpackActive) {
+        f.vy -= T.gravity * gravityMult * floatMult * dt;
+      }
       if (!f.grounded && f.vy < 0 && f.shieldHp > 0) {
         const gCap = getShieldDef(f.shieldId).glideFallCap;
         if (gCap > 0) f.vy = Math.max(f.vy, -gCap);
@@ -1985,6 +2084,9 @@ export function runHeadlessMatch(params: {
       f.y += f.vy * dt;
       f.x += f.vx * dt;
       f.z += f.vz * dt;
+      if (isOceanDeck) {
+        resolveOceanCoverCollisionXZ(f, 0.78);
+      }
 
       const dragBase =
         f.freezeTimer > 0
@@ -2000,13 +2102,30 @@ export function runHeadlessMatch(params: {
       f.vx *= drag;
       f.vz *= drag;
 
-      // Floor Landing on Ocean Deck OR 1,240m Open-World Terrain!
-      const deckY = getDeckFloorY(f.x, f.z);
+      // Floor Landing on Multi-Tier Ocean Deck (+6.4m Sky Platforms & Pillars) OR 1,240m Open-World Terrain!
+      const deckY = getDeckFloorY(f.x, f.z, prevY);
       if (deckY > -100 && prevY >= deckY - 1.8 && f.y <= deckY) {
         f.y = deckY;
         f.vy = 0;
         f.grounded = true;
         f.airJumpsLeft = T.airJumpsMax;
+        if (f.airSlamming) {
+          const dropH = Math.max(2, f.airSlamStartY - deckY);
+          f.airSlamming = false;
+          const multH = Math.min(1.5, 0.9 + dropH * 0.05);
+          applyRadialBlast(
+            f.x,
+            f.z,
+            AERIAL_COMBAT_SPEC.airSlamRadius,
+            AERIAL_COMBAT_SPEC.airSlamKbAdd * multH,
+            AERIAL_COMBAT_SPEC.airSlamBaseForce * multH,
+            AERIAL_COMBAT_SPEC.airSlamLift,
+            0.55,
+            0,
+            f.idx,
+            "air_slam"
+          );
+        }
       } else if (f.y > deckY + 0.16) {
         f.grounded = false;
       }
@@ -2049,9 +2168,11 @@ export function runHeadlessMatch(params: {
       }
 
       for (const tr of trampolines) {
-        if (tr.cooldown <= 0 && Math.hypot(f.x - tr.x, f.z - tr.z) < 2.8 && Math.abs(f.y - tr.y) < 2.2) {
+        if (tr.cooldown <= 0 && Math.hypot(f.x - tr.x, f.z - tr.z) < 3.1 && Math.abs(f.y - tr.y) < 2.2) {
           tr.cooldown = 0.55;
-          f.vy = T.trampolineBoostY;
+          f.vx = tr.boostVx;
+          f.vy = tr.boostY;
+          f.vz = tr.boostVz;
           f.grounded = false;
           trampolineUses++;
           break;
@@ -2288,42 +2409,64 @@ export function runHeadlessMatch(params: {
       const pr = projectiles[i];
       pr.life -= dt;
       if (pr.homingTurnRate > 0) {
-        let bestT: SimFighterState | null = null;
-        let bestD = 32;
-        for (const f of fighters) {
-          if (f.idx === pr.ownerIdx || f.droneMode || f.respawnTimer > 0) continue;
-          const d = Math.hypot(f.x - pr.x, f.z - pr.z);
-          if (d < bestD) {
-            bestD = d;
-            bestT = f;
+        if (pr.popArcTimer && pr.popArcTimer > 0) {
+          pr.popArcTimer = Math.max(0, pr.popArcTimer - dt);
+        } else {
+          let bestT: SimFighterState | null = null;
+          if (typeof pr.homingTargetIdx === "number") {
+            const locked = fighters[pr.homingTargetIdx];
+            if (locked && locked.idx !== pr.ownerIdx && !locked.droneMode && locked.respawnTimer <= 0) {
+              bestT = locked;
+            }
+          }
+          if (!bestT) {
+            let bestD = pr.isHomingMissile ? 65 : 32;
+            for (const f of fighters) {
+              if (f.idx === pr.ownerIdx || f.droneMode || f.respawnTimer > 0) continue;
+              const d = Math.hypot(f.x - pr.x, f.z - pr.z);
+              if (d < bestD) {
+                bestD = d;
+                bestT = f;
+              }
+            }
+          }
+          if (bestT) {
+            const sp = pr.isHomingMissile ? AERIAL_COMBAT_SPEC.missileSpeed : Math.hypot(pr.vx, pr.vy, pr.vz) || 28;
+            const tx = bestT.x - pr.x;
+            const ty = bestT.y + 1.3 - pr.y;
+            const tz = bestT.z - pr.z;
+            const tl = Math.hypot(tx, ty, tz) || 1;
+            const blend = Math.min(1, pr.homingTurnRate * dt);
+            const curSp = Math.hypot(pr.vx, pr.vy, pr.vz) || sp;
+            const nx = pr.vx / curSp + (tx / tl - pr.vx / curSp) * blend;
+            const ny = pr.isHomingMissile ? pr.vy / curSp + (ty / tl - pr.vy / curSp) * blend : pr.vy / curSp;
+            const nz = pr.vz / curSp + (tz / tl - pr.vz / curSp) * blend;
+            const nl = Math.hypot(nx, ny, nz) || 1;
+            pr.vx = (nx / nl) * sp;
+            if (pr.isHomingMissile) pr.vy = (ny / nl) * sp;
+            pr.vz = (nz / nl) * sp;
           }
         }
-        if (bestT) {
-          const sp = Math.hypot(pr.vx, pr.vz) || 28;
-          const tx = bestT.x - pr.x;
-          const tz = bestT.z - pr.z;
-          const tl = Math.hypot(tx, tz) || 1;
-          const blend = Math.min(1, pr.homingTurnRate * dt);
-          const nx = pr.vx / sp + (tx / tl - pr.vx / sp) * blend;
-          const nz = pr.vz / sp + (tz / tl - pr.vz / sp) * blend;
-          const nl = Math.hypot(nx, nz) || 1;
-          pr.vx = (nx / nl) * sp;
-          pr.vz = (nz / nl) * sp;
-        }
       }
-      if (pr.blastRadius > 0) pr.vy -= 10.5 * dt;
+      if (pr.blastRadius > 0 && !pr.isHomingMissile) pr.vy -= 10.5 * dt;
       pr.x += pr.vx * dt;
       pr.y += pr.vy * dt;
       pr.z += pr.vz * dt;
-      if (pr.bouncesLeft > 0) {
-        const floor = getDeckFloorY(pr.x, pr.z);
+      let remove = pr.life <= 0 || pr.y < waterLevel;
+      if (!remove && isOceanDeck && checkOceanCoverProjectileHit(pr.x, pr.y, pr.z, pr.radius)) {
+        if (pr.blastRadius > 0) {
+          applyRadialBlast(pr.x, pr.z, pr.blastRadius * 0.7, pr.kbAdd * 0.65, pr.force * 0.65, 11, 0.45, 0, pr.ownerIdx, pr.ownerTag);
+        }
+        remove = true;
+      }
+      if (!remove && pr.bouncesLeft > 0) {
+        const floor = getDeckFloorY(pr.x, pr.z, pr.y + 0.8);
         if (floor > -100 && pr.y <= floor + 0.55) {
           pr.y = floor + 0.6;
           pr.vy = Math.max(4.5, Math.abs(pr.vy) * 0.75);
           pr.bouncesLeft--;
         }
       }
-      let remove = pr.life <= 0 || pr.y < waterLevel;
 
       if (!remove) {
         detonateTntsNear(pr.x, pr.z, pr.radius + 1.1, pr.ownerIdx);

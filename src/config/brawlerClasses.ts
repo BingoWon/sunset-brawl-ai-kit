@@ -1,8 +1,8 @@
-// Six Distinct Party-Brawler Classes, Mystery Airdrop Crates, Drone Revenge Drops & Arena Layout (v3.0)
+// Six Distinct Party-Brawler Classes, Mystery Airdrop Crates, Drone Revenge Drops & Arena Layout
 
-import type { AvatarLoadout, MorphFxKind } from "./constants";
+import type { AvatarLoadout } from "./constants";
 
-export type BrawlModeId = "shrink_brawl" | "endless_free" | "spectate_ai";
+export type BrawlModeId = "shrink_brawl" | "endless_free" | "spectate_ai" | "weapon_range";
 
 export type BotDifficultyId = "party" | "normal" | "champion";
 
@@ -85,16 +85,16 @@ export const BRAWL_STARTING_LIVES = 3;
 
 export const BRAWL_ARENA = {
   x: 0,
-  z: 325,
+  z: 368,
   deckY: 7.2,
   podiumY: 8.15,
-  podiumRadius: 3.4,
-  coreRadius: 23.4,
-  outerRingDist: 31.8,
-  outerPadRadius: 8.6,
+  podiumRadius: 4.6,
+  coreRadius: 48.0,
+  outerRingDist: 62.5,
+  outerPadRadius: 12.2,
   outerPadY: 6.8,
   outerPadCount: 6,
-  lagoonRadius: 82,
+  lagoonRadius: 128,
   koWaterOffset: 0.7,
 } as const;
 
@@ -376,9 +376,3 @@ export const DRONE_DROPS: readonly {
   { kind: "tnt", label: "空投定时炸弹", key: "2 / Q", cooldown: 5.5, colorHex: 0xff5a42 },
   { kind: "voice_mist", label: "空投变声迷雾", key: "3 / E", cooldown: 7.0, colorHex: 0xb26eff },
 ];
-
-export const STATUS_VOICE_MORPH: Record<"chipmunk" | "titan" | "robot", MorphFxKind> = {
-  chipmunk: "chipmunk",
-  titan: "titan",
-  robot: "robot",
-};
