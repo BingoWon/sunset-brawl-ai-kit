@@ -99,6 +99,8 @@ export interface SimFighterState {
   floatTimer: number;
   slowTimer: number;
   shieldTimer: number;
+  guardTimer: number;
+  guardAge: number;
   invulnTimer: number;
   chargeTimer: number;
   dodgeCd: number;
@@ -502,6 +504,7 @@ export function runHeadlessMatch(params: {
   policies: readonly [PolicyLike, PolicyLike, PolicyLike, PolicyLike];
   runner: NeuralPolicyRunner;
   exploreNoise?: number;
+  initialWeaponTier?: WeaponTier;
 }): MatchTelemetry {
   const rng = makeRng(params.seed);
   const T = BRAWL_TUNING;
@@ -584,6 +587,8 @@ export function runHeadlessMatch(params: {
       floatTimer: 0,
       slowTimer: 0,
       shieldTimer: 0,
+      guardTimer: 0,
+      guardAge: 0,
       invulnTimer: 1.5,
       chargeTimer: 0,
       dodgeCd: 0,
@@ -595,7 +600,7 @@ export function runHeadlessMatch(params: {
       droneMode: false,
       starterWeaponId: CLASS_DEFAULT_WEAPON[classId],
       weaponId: CLASS_DEFAULT_WEAPON[classId],
-      weaponTier: 1,
+      weaponTier: params.initialWeaponTier ?? 1,
       weaponAmmo: -1,
       shieldId: CLASS_DEFAULT_SHIELD[classId],
       shieldHp: getShieldDef(CLASS_DEFAULT_SHIELD[classId]).maxHp,
@@ -886,11 +891,28 @@ export function runHeadlessMatch(params: {
       return false;
     }
 
-    // Breakable Funny Shield Directional Block (Guard-Break shatters instantly!)
+    // Active Shield Guard & 0.18s Golden Just-Guard Perfect Parry (v3.2.0 3A Defense!)
     let shieldMult = 1.0;
     const hSpeed = Math.hypot(vx, vz);
     if (breakShield && victim.shieldHp > 0) {
       victim.shieldHp = 0;
+      victim.guardTimer = 0;
+    } else if (victim.guardTimer > 0 && victim.shieldHp > 0) {
+      if (victim.guardAge <= 0.18 && tag !== "reflect") {
+        // Perfect Just-Guard Parry: 0 shield wear, reflects projectile or stuns melee attacker!
+        victim.parryDeflects++;
+        parryDeflectsTotal++;
+        victim.score += 60;
+        if (attackerIdx >= 0 && attackerIdx !== victim.idx) {
+          const atk = fighters[attackerIdx];
+          if (atk && !atk.droneMode && atk.respawnTimer <= 0 && atk.invulnTimer <= 0) {
+            hitFighter(atk, -vx * 0.9, 10.5, -vz * 0.9, Math.max(18, kbAdd * 0.9), 0.65, 0, victim.idx, "reflect");
+          }
+        }
+        return false;
+      }
+      victim.shieldHp = Math.max(0, victim.shieldHp - 1);
+      shieldMult = 0.18;
     } else if (victim.shieldHp > 0 && hSpeed > 1.0) {
       const fwdX = -Math.sin(victim.yaw);
       const fwdZ = -Math.cos(victim.yaw);
@@ -913,13 +935,25 @@ export function runHeadlessMatch(params: {
       }
     }
 
-    victim.kb = Math.min(T.maxKbPct, victim.kb + kbAdd * shieldMult);
+    // v3.2.0 3A Weapon Chemistry: Shatter (1.85x vs Frozen) & Anti-Air (1.35x vs Airborne)!
+    let chemMult = 1.0;
+    if (victim.freezeTimer > 0 && (isMeleeHit || kbAdd >= 20)) {
+      chemMult *= 1.85;
+      victim.freezeTimer = 0;
+      if (attackerIdx >= 0 && attackerIdx !== victim.idx) fighters[attackerIdx].score += 55;
+    } else if (!victim.grounded && victim.y > liveCenterY + 2.2) {
+      chemMult *= 1.35;
+      if (attackerIdx >= 0 && attackerIdx !== victim.idx) fighters[attackerIdx].score += 30;
+    }
+
+    victim.kb = Math.min(T.maxKbPct, victim.kb + kbAdd * shieldMult * chemMult);
     if (victim.kb > victim.maxKb) victim.maxKb = victim.kb;
     const crownRes = crown.holderIdx === victim.idx ? T.crownKbResistance : 1.0;
     const mult =
       T.globalForceMult *
       crownRes *
       shieldMult *
+      chemMult *
       (1 + victim.kb / T.kbScaleDivisor) *
       (victim.freezeTimer > 0 ? T.frozenKbMult : 1.0);
     victim.vx = vx * mult;
@@ -1631,6 +1665,16 @@ export function runHeadlessMatch(params: {
         grabbableRival.beingCarriedByIdx = f.idx;
         f.grabCd = T.grabCooldownSec;
         f.score += 35;
+      }
+
+      // Active Shield Guard Window (dodge while holding shield when dodge is on cooldown -> tactical guard!)
+      if (f.guardTimer > 0) {
+        f.guardTimer = Math.max(0, f.guardTimer - dt);
+        f.guardAge += dt;
+      }
+      if (canAct && actBuf.dodge && !actBuf.primary && f.dodgeCd > 0 && f.guardTimer <= 0 && f.shieldHp > 0) {
+        f.guardTimer = 0.38;
+        f.guardAge = 0;
       }
 
       // Dodge Dash + Baseball Parry Deflect!

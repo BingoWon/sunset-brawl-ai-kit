@@ -4,7 +4,60 @@ import type { AvatarLoadout } from "./constants";
 
 export type BrawlModeId = "shrink_brawl" | "endless_free" | "spectate_ai" | "weapon_range";
 
-export type BotDifficultyId = "party" | "normal" | "champion";
+export type BotDifficultyId = "party" | "normal" | "champion" | "apex";
+
+export interface BotDifficultyTierDef {
+  readonly id: BotDifficultyId;
+  readonly label: string;
+  readonly shortLabel: string;
+  readonly sub: string;
+  readonly modelLabel: string;
+  readonly scoreMult: number;
+  readonly cssAccent: string;
+}
+
+export const BOT_DIFFICULTY_TIERS: readonly BotDifficultyTierDef[] = [
+  {
+    id: "party",
+    label: "欢乐摸鱼",
+    shortLabel: "欢乐AI",
+    sub: "Gen8 陪练 · 轻松爽轰",
+    modelLabel: "Gen 8 欢乐陪练脑",
+    scoreMult: 1.0,
+    cssAccent: "#2ec4b6",
+  },
+  {
+    id: "normal",
+    label: "标准竞技",
+    shortLabel: "标准AI",
+    sub: "Gen8 竞技 · 有来有回",
+    modelLabel: "Gen 8 竞技脑",
+    scoreMult: 1.05,
+    cssAccent: "#3fa9f5",
+  },
+  {
+    id: "champion",
+    label: "硬核战神",
+    shortLabel: "硬核战神",
+    sub: "Gen8 满血 · 空战瞬防 ×1.15",
+    modelLabel: "Gen 8 战神脑",
+    scoreMult: 1.15,
+    cssAccent: "#ff8c42",
+  },
+  {
+    id: "apex",
+    label: "终极魔王",
+    shortLabel: "终极魔王",
+    sub: "80×64 魔王 · 拉满上限 ×1.30",
+    modelLabel: "Gen 8 终极魔王脑",
+    scoreMult: 1.3,
+    cssAccent: "#ff4d6d",
+  },
+];
+
+export function getBotDifficultyTier(id: BotDifficultyId | string | undefined): BotDifficultyTierDef {
+  return BOT_DIFFICULTY_TIERS.find((t) => t.id === id) ?? BOT_DIFFICULTY_TIERS[0];
+}
 
 export type BrawlerClassId = "keyboard" | "sonic" | "plunger" | "frost" | "hammer" | "mech";
 

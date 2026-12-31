@@ -1,6 +1,6 @@
 {
   "name": "sunset-brawl-ai-kit",
-  "version": "1.2.3",
+  "version": "1.3.0",
   "description": "Open-source deterministic RL simulator, multi-layer neural policy spec, trainer & official 18-match benchmark for Sunset Brawl (日落之前：荒岛大乱斗) on JoYiHub.",
   "type": "module",
   "license": "MIT",
