@@ -50,6 +50,12 @@ export type WeaponSoundStyle =
   | "spray"
   | "frost";
 
+export type WeaponFireMode = "auto" | "charge" | "burst" | "semi" | "melee_combo";
+
+export type WeaponDeliveryKind = "melee" | "projectile" | "hitscan_beam" | "stream" | "arc_lob";
+
+export type WeaponReticleStyle = "dot" | "shotgun" | "cross" | "heavy" | "stream" | "melee";
+
 export interface WeaponDef {
   readonly id: string;
   readonly index: number;
@@ -58,6 +64,15 @@ export interface WeaponDef {
   readonly category: WeaponCategory;
   readonly archetype: WeaponArchetype;
   readonly isMelee: boolean;
+  readonly fireMode: WeaponFireMode;
+  readonly fireModeLabel: string;
+  readonly deliveryKind: WeaponDeliveryKind;
+  readonly reticleStyle: WeaponReticleStyle;
+  readonly heatPerShot: number;
+  readonly recoilPitch: number;
+  readonly fovKick: number;
+  readonly tier2Perk: string;
+  readonly tier3Perk: string;
   readonly badge: string;
   readonly tagline: string;
   /** Node stem inside Blender atlases: melee -> atlas_weapons_melee (`${nodeBase}_t1/t2/t3`), ranged -> atlas_weapons_ranged_t1/t2/t3 (`${nodeBase}_t1/t2/t3`) */
@@ -152,36 +167,241 @@ const ALL_MAPS: readonly ArenaMapId[] = [
   "summit_lighthouse",
 ];
 
+const HITSCAN_BEAM_IDS = new Set([
+  "wpn_energy_blaster",
+  "wpn_inverter",
+  "wpn_violin_crossbow",
+  "wpn_pointer",
+  "wpn_power_chord",
+]);
+
+const AUTO_FIRE_IDS = new Set([
+  "wpn_water_blaster",
+  "wpn_igniter",
+  "wpn_minigun",
+  "wpn_spice_launcher",
+  "wpn_cash_cannon",
+  "wpn_paint_gun",
+  "wpn_sauce_gun",
+  "wpn_banana_gun",
+  "wpn_freezer",
+  "wpn_vacuum_gun",
+  "wpn_polarity_gun",
+  "wpn_plunger_gun",
+  "wpn_measurer",
+]);
+
+const BURST_FIRE_IDS = new Set([
+  "wpn_tennis_cannon",
+  "wpn_staple_gun",
+  "wpn_bubble_gun",
+  "wpn_inflatable_rifle",
+  "wpn_beat_blaster",
+  "wpn_toilet_roll_gun",
+]);
+
+const CHARGE_FIRE_IDS = new Set([
+  "wpn_shark_cannon",
+  "wpn_cannonball",
+  "wpn_firework_gun",
+  "wpn_dynamite",
+  "wpn_grill_launcher",
+  "wpn_potato_launcher",
+  "wpn_gumball_cannon",
+  "wpn_energy_blaster",
+  "wpn_inverter",
+  "wpn_violin_crossbow",
+  "wpn_pointer",
+  "wpn_boxing_bag",
+  "wpn_bonebreaker",
+]);
+
+const ARC_LOB_IDS = new Set([
+  "wpn_shark_cannon",
+  "wpn_cannonball",
+  "wpn_firework_gun",
+  "wpn_dynamite",
+  "wpn_grill_launcher",
+  "wpn_potato_launcher",
+  "wpn_gumball_cannon",
+]);
+
+function deriveWeaponAaaProfile(
+  id: string,
+  arch: WeaponArchetype,
+  isMelee: boolean,
+  blastRadius: number
+): {
+  fireMode: WeaponFireMode;
+  fireModeLabel: string;
+  deliveryKind: WeaponDeliveryKind;
+  reticleStyle: WeaponReticleStyle;
+  heatPerShot: number;
+  recoilPitch: number;
+  fovKick: number;
+  tier2Perk: string;
+  tier3Perk: string;
+} {
+  if (isMelee) {
+    return {
+      fireMode: "melee_combo",
+      fireModeLabel: "3段连招·长按破盾",
+      deliveryKind: "melee",
+      reticleStyle: "melee",
+      heatPerShot: 0,
+      recoilPitch: 0.014,
+      fovKick: 1.6,
+      tier2Perk: arch === "melee_deflect" ? "范围+22% · 劈弹自动追踪原发射者" : "范围+22% · 3段终结附带破盾震荡波",
+      tier3Perk: "终结技/蓄力额外斩出 18m 穿透剑气波",
+    };
+  }
+
+  const deliveryKind: WeaponDeliveryKind = HITSCAN_BEAM_IDS.has(id)
+    ? "hitscan_beam"
+    : arch === "stream_push" || arch === "vortex_pull"
+      ? "stream"
+      : ARC_LOB_IDS.has(id) || blastRadius > 0
+        ? "arc_lob"
+        : "projectile";
+
+  const fireMode: WeaponFireMode = AUTO_FIRE_IDS.has(id)
+    ? "auto"
+    : CHARGE_FIRE_IDS.has(id)
+      ? "charge"
+      : BURST_FIRE_IDS.has(id)
+        ? "burst"
+        : "semi";
+
+  const fireModeLabel =
+    fireMode === "auto"
+      ? arch === "vortex_pull"
+        ? "按住持续吸入·松手反喷"
+        : "按住全自动倾泻"
+      : fireMode === "charge"
+        ? deliveryKind === "hitscan_beam"
+          ? "蓄力即中穿透光束"
+          : "蓄力抛物线破盾重炮"
+        : fireMode === "burst"
+          ? "三连发脉冲点射"
+          : "半自动精准快射";
+
+  const reticleStyle: WeaponReticleStyle =
+    arch === "shotgun_spread"
+      ? "shotgun"
+      : deliveryKind === "hitscan_beam"
+        ? "cross"
+        : deliveryKind === "arc_lob"
+          ? "heavy"
+          : deliveryKind === "stream"
+            ? "stream"
+            : "dot";
+
+  const heatPerShot =
+    fireMode === "auto"
+      ? arch === "vortex_pull"
+        ? 4.5
+        : 6.5
+      : fireMode === "burst"
+        ? 5.0
+        : deliveryKind === "hitscan_beam"
+          ? 24.0
+          : 0;
+
+  const recoilPitch =
+    deliveryKind === "arc_lob"
+      ? 0.048
+      : arch === "shotgun_spread"
+        ? 0.042
+        : deliveryKind === "hitscan_beam"
+          ? 0.036
+          : fireMode === "auto"
+            ? 0.014
+            : 0.024;
+
+  const fovKick =
+    deliveryKind === "arc_lob"
+      ? 3.2
+      : arch === "shotgun_spread"
+        ? 2.4
+        : deliveryKind === "hitscan_beam"
+          ? 2.8
+          : fireMode === "auto"
+            ? 0.55
+            : 1.2;
+
+  let tier2Perk = "弹体穿透首位目标 + 溅射强化";
+  let tier3Perk = "每 3 发触发超载黄金破盾星爆";
+  if (arch === "shotgun_spread") {
+    tier2Perk = "弹丸 +2 颗 · 9m 内贴脸 1.25× 暴击";
+    tier3Perk = "弹丸 +4 颗 · 外缘弹丸支持墙面弹跳";
+  } else if (arch === "heavy_blast") {
+    tier2Perk = "爆破半径 +24% · 落地留 3.5s 灼烧池";
+    tier3Perk = "主爆分裂 3 枚子母集束炸弹连环轰炸";
+  } else if (arch === "homing_swarm") {
+    tier2Perk = "双联追踪弹齐射 · 左右弧线包抄";
+    tier3Perk = "三联蜂群齐射 · 命中触发迷你震荡爆";
+  } else if (arch === "ricochet_disc") {
+    tier2Perk = "弹跳 +2 次 · 每次反弹伤害速度 +18%";
+    tier3Perk = "命中自动连锁弹射向 14m 内下名对手";
+  } else if (arch === "vortex_pull") {
+    tier2Perk = "吸力漏斗 +35% · 可吸 TNT/香蕉皮反吐";
+    tier3Perk = "松手吐出 10m 聚怪重力黑洞爆弹";
+  } else if (arch === "stream_push") {
+    tier2Perk = "射程 +25% · 落地生成 4s 减速元素池";
+    tier3Perk = "持续喷射 0.8s 释放过压巨浪轰海波";
+  } else if (deliveryKind === "hitscan_beam") {
+    tier2Perk = "激光无限穿透目标 · 爆头 1.5× 击飞";
+    tier3Perk = "蓄满发射必破盾超导天雷连锁电弧";
+  }
+
+  return {
+    fireMode,
+    fireModeLabel,
+    deliveryKind,
+    reticleStyle,
+    heatPerShot,
+    recoilPitch,
+    fovKick,
+    tier2Perk,
+    tier3Perk,
+  };
+}
+
 function makeWeapon(seed: RawWeaponSeed, index: number): WeaponDef {
   const isMelee = seed.category === "melee";
   const arch = seed.archetype;
   const defCooldown =
     arch === "stream_push"
-      ? 0.24
+      ? 0.14
       : arch === "melee_cleave"
-        ? 0.56
+        ? 0.44
         : arch === "melee_deflect"
-          ? 0.52
+          ? 0.4
           : arch === "melee_dash"
-            ? 0.62
+            ? 0.5
             : arch === "heavy_blast"
-              ? 0.78
+              ? 0.72
               : arch === "shotgun_spread"
-                ? 0.58
+                ? 0.56
                 : arch === "vortex_pull"
-                  ? 0.56
-                  : 0.5;
+                  ? 0.22
+                  : 0.44;
   const defRange = isMelee
     ? arch === "melee_dash"
-      ? 7.2
-      : 6.2
+      ? 7.4
+      : 6.4
     : arch === "stream_push"
-      ? 18
+      ? 20
       : arch === "vortex_pull"
-        ? 22
+        ? 24
         : arch === "shotgun_spread"
-          ? 22
-          : 28;
+          ? 24
+          : HITSCAN_BEAM_IDS.has(seed.id)
+            ? 56
+            : 32;
+
+  const resolvedBlast = seed.blastRadius ?? (arch === "heavy_blast" ? 7.8 : 0);
+  const aaa = deriveWeaponAaaProfile(seed.id, arch, isMelee, resolvedBlast);
 
   return {
     id: seed.id,
@@ -191,6 +411,15 @@ function makeWeapon(seed: RawWeaponSeed, index: number): WeaponDef {
     category: seed.category,
     archetype: arch,
     isMelee,
+    fireMode: aaa.fireMode,
+    fireModeLabel: aaa.fireModeLabel,
+    deliveryKind: aaa.deliveryKind,
+    reticleStyle: aaa.reticleStyle,
+    heatPerShot: aaa.heatPerShot,
+    recoilPitch: aaa.recoilPitch,
+    fovKick: aaa.fovKick,
+    tier2Perk: aaa.tier2Perk,
+    tier3Perk: aaa.tier3Perk,
     badge: seed.badge,
     tagline: seed.tagline,
     nodeBase: seed.nodeBase,
@@ -1808,6 +2037,16 @@ export const CLASS_DEFAULT_WEAPON: Record<BrawlerClassId, string> = {
   frost: "wpn_freezer",
   hammer: "melee_toy_hammer",
   mech: "wpn_bubble_gun",
+};
+
+/** Contrasting Slot-2 backup weapon per class (enables instant remote-poke + melee-finisher / chemistry combos!) */
+export const CLASS_BACKUP_WEAPON: Record<BrawlerClassId, string> = {
+  keyboard: "melee_lightsaber", // Ranged shotgun -> instant swap to Lightsaber parry/combo!
+  sonic: "melee_racket",        // Sonic disruption -> Tennis Racket home-run deflect!
+  plunger: "melee_kebab",       // Vortex pull -> Kebab dash skewer!
+  frost: "melee_hammer",        // Freeze gun -> instant swap to Sledgehammer 1.9x ICE SHATTER!
+  hammer: "wpn_shark_cannon",   // Melee juggernaut -> Shark Cannon ranged finisher!
+  mech: "wpn_energy_blaster",   // Float bubble -> instant swap to Laser Beam 1.35x ANTI-AIR!
 };
 
 export const CLASS_DEFAULT_SHIELD: Record<BrawlerClassId, string> = {
