@@ -1,0 +1,19 @@
+{
+  "name": "sunset-brawl-ai-kit",
+  "version": "1.0.0",
+  "description": "Open-source deterministic RL simulator, multi-layer neural policy spec, trainer & official 18-match benchmark for Sunset Brawl (日落之前：荒岛大乱斗) on JoYiHub.",
+  "type": "module",
+  "license": "MIT",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "tsx --test tests/policy.test.ts",
+    "validate": "tsx scripts/validate_model.ts",
+    "bench": "tsx scripts/bench_model.ts",
+    "train": "tsx scripts/train_es.ts"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.2",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2"
+  }
+}

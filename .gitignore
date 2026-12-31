@@ -1,0 +1,5 @@
+node_modules/
+dist/
+*.local.json
+.DS_Store
+scratch_*.json
